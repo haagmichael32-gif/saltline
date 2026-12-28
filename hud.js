@@ -45,7 +45,7 @@
 
   /* ---------- scoreboard ---------- */
   H.boardHtml = () => {
-    const M = G.match, R = M.ranking(), row = (a, i) => `<tr class="${a.isPlayer ? 'me' : ''}${a.alive ? '' : ' dead'}"><td>${i + 1}</td><td>${esc(a.name)}${a.away ? ' <em>reconnecting</em>' : ''}</td><td>${a.score}</td><td>${a.kills}</td><td>${a.deaths}</td><td>${a.assists}</td></tr>`, tab = (l, cls, title, sc) => `<table class="${cls}"><caption>${title}<b>${sc}</b></caption><thead><tr><th></th><th></th><th>Score</th><th>Kills</th><th>Deaths</th><th>Assists</th></tr></thead><tbody>${l.map(row).join('')}</tbody></table>`;
+    const M = G.match, R = M.ranking(), row = (a, i) => `<tr class="${a.isPlayer ? 'me' : ''}${a.alive ? '' : ' dead'}"><td>${i + 1}</td><td>${esc(a.name)}${a.bot && G.net.on ? ' <em>bot</em>' : ''}${a.away ? ' <em>reconnecting</em>' : ''}</td><td>${a.score}</td><td>${a.kills}</td><td>${a.deaths}</td><td>${a.assists}</td></tr>`, tab = (l, cls, title, sc) => `<table class="${cls}"><caption>${title}<b>${sc}</b></caption><thead><tr><th></th><th></th><th>Score</th><th>Kills</th><th>Deaths</th><th>Assists</th></tr></thead><tbody>${l.map(row).join('')}</tbody></table>`;
     if (M.cfg.ffa) return tab(R, 'solo', M.cfg.name, ''); const a = tab(R.filter((x) => x.team === 0), 'ally', M.cfg.wave ? 'Your squad' : 'Task Force Gull', M.cfg.wave ? 'Wave ' + M.wave : M.teamScore[0]); return M.cfg.wave ? a : a + tab(R.filter((x) => x.team === 1), 'foe', 'Iron Tide', M.teamScore[1]);
   };
 

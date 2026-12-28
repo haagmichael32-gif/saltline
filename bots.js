@@ -1,13 +1,6 @@
 // bots.js - AI soldiers: perception, target memory, squad roaming, cover use, burst fire, grenades.
 (function () {
   const G = globalThis.G, C = G.combat;
-  G.DIFF = {
-    recruit: { name: 'RECRUIT', react: 0.85, err: 3.3, settle: 1.6, turn: 4.4, dmg: 0.5, head: 0.04, nade: 0.25, cover: 0.35, burst: 0.8, pause: 1.9 },
-    regular: { name: 'REGULAR', react: 0.6, err: 2.4, settle: 1.15, turn: 6, dmg: 0.58, head: 0.1, nade: 0.5, cover: 0.55, burst: 1, pause: 1.25 },
-    hardened: { name: 'HARDENED', react: 0.38, err: 1.6, settle: 0.8, turn: 8, dmg: 0.78, head: 0.18, nade: 0.8, cover: 0.7, burst: 1.1, pause: 0.95 },
-    veteran: { name: 'VETERAN', react: 0.24, err: 1.05, settle: 0.5, turn: 11, dmg: 1, head: 0.28, nade: 1, cover: 0.8, burst: 1.25, pause: 0.75 },
-  };
-  const NAMES = ['Mercer', 'Okafor', 'Reyes', 'Lindqvist', 'Tanaka', 'Boone', 'Varga', 'Castell', 'Hollis', 'Dray', 'Novak', 'Ibarra', 'Quill', 'Sato', 'Brandt', 'Amari', 'Kessler', 'Rook', 'Volkov', 'Pike', 'Marlow', 'Zane', 'Orlov', 'Finch', 'Dusk', 'Harrow', 'Cinder', 'Wolfe', 'Slate', 'Torres'];
   const D3 = [0, 0, 0]; let budget = 0;
   const Bots = (G.bots = { list: [], corpses: [], free: [[], []] });
   const takeModel = (team, gun) => { const t = team === 0 && !G.match.cfg.ffa ? 0 : 1, m = Bots.free[t].pop(); if (m) { m.rag = null; m.root.visible = true; m.setGun(gun); m.j.crouch = m.j.sprint = m.j.reload = m.j.slide = 0; m.j.amb = -1; return m; } return new G.Soldier(t, gun); };
@@ -99,7 +92,7 @@
     }
   }
   Bots.Bot = Bot; let nameBag = [];
-  Bots.add = (team, diff) => { if (!nameBag.length) nameBag = NAMES.slice().sort(() => Math.random() - 0.5); const b = new Bot(nameBag.pop(), team, diff); Bots.list.push(b); G.actors.push(b); return b; };
+  Bots.add = (team, diff) => { if (!nameBag.length) nameBag = G.BOT_NAMES.slice().sort(() => Math.random() - 0.5); const b = new Bot(nameBag.pop(), team, diff); Bots.list.push(b); G.actors.push(b); return b; };
   Bots.update = (dt) => { budget = 2; for (const b of Bots.list) { if (b.alive) b.update(dt); else if (!G.match.over && G.time > b.respawn && G.match.canRespawn(b)) b.spawn(G.match.pickSpawn(b)); } for (let i = Bots.corpses.length - 1; i >= 0; i--) { const c = Bots.corpses[i]; c.t -= dt; c.model.ragdoll(dt); if (c.t < 0) release(i); } };
   Bots.clear = () => { for (const b of Bots.list) if (b.model) { b.model.root.visible = false; b.model.rag = null; Bots.free[b.model.team].push(b.model); b.model = null; } Bots.list.length = 0; while (Bots.corpses.length) release(0); nameBag = []; };
 })();

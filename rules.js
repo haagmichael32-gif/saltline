@@ -11,8 +11,17 @@
   G.HELO = { name: 'ATTACK HELO', short: 'HELO', dmg: [44, 34], range: [40, 90], head: 1.2 };
   G.STREAKS = { uav: { name: 'UAV', kills: 3, desc: 'Reveals enemies on the minimap' }, airstrike: { name: 'AIRSTRIKE', kills: 5, desc: 'Bombing run where you aim' }, gunship: { name: 'ATTACK HELO', kills: 8, desc: 'Helicopter hunts the enemy team' } };
 
+  /* ---------- AI soldiers, single-player and online ---------- */
+  G.DIFF = {
+    recruit: { name: 'RECRUIT', react: 0.85, err: 3.3, settle: 1.6, turn: 4.4, dmg: 0.5, head: 0.04, nade: 0.25, cover: 0.35, burst: 0.8, pause: 1.9 },
+    regular: { name: 'REGULAR', react: 0.6, err: 2.4, settle: 1.15, turn: 6, dmg: 0.58, head: 0.1, nade: 0.5, cover: 0.55, burst: 1, pause: 1.25 },
+    hardened: { name: 'HARDENED', react: 0.38, err: 1.6, settle: 0.8, turn: 8, dmg: 0.78, head: 0.18, nade: 0.8, cover: 0.7, burst: 1.1, pause: 0.95 },
+    veteran: { name: 'VETERAN', react: 0.24, err: 1.05, settle: 0.5, turn: 11, dmg: 1, head: 0.28, nade: 1, cover: 0.8, burst: 1.25, pause: 0.75 },
+  };
+  G.BOT_NAMES = ['Mercer', 'Okafor', 'Reyes', 'Lindqvist', 'Tanaka', 'Boone', 'Varga', 'Castell', 'Hollis', 'Dray', 'Novak', 'Ibarra', 'Quill', 'Sato', 'Brandt', 'Amari', 'Kessler', 'Rook', 'Volkov', 'Pike', 'Marlow', 'Zane', 'Orlov', 'Finch', 'Dusk', 'Harrow', 'Cinder', 'Wolfe', 'Slate', 'Torres'];
+
   /* ---------- online play ---------- */
-  N.VERSION = 1;        // raise this when the messages change, so old pages are told to reload
+  N.VERSION = 2;        // raise this when the messages change, so old pages are told to reload
   N.TICK = 50;          // server step and snapshot interval, ms
   N.SEND = 1 / 30;      // how often a client reports its own movement, seconds
   N.GRACE = 10000;      // a disconnected player keeps their place for this long, ms
@@ -24,6 +33,7 @@
     ffa: { id: 'ffa', name: 'Free For All', short: 'FFA', brief: 'Everyone is hostile', blurb: 'No teams. First to 25 kills wins.', max: 8, min: 1, limit: 25, time: 600, respawn: 2.6, ffa: true },
     last: { id: 'last', name: 'Last Standing', short: 'LAST', brief: 'One life. Be the last one alive', blurb: 'One life each. The last player alive wins.', max: 8, min: 2, limit: 0, time: 300, respawn: Infinity, ffa: true, last: true },
   };
+  N.BOTS = ['off', 'recruit', 'regular', 'hardened', 'veteran']; // what fills the open places
   N.INTRO = 4;          // countdown before a match starts, seconds
   N.GUNS = ['ar', 'smg', 'shotgun', 'sniper', 'lmg', 'pistol'];
   const F = (N.F = { CROUCH: 1, SLIDE: 2, SPRINT: 4, ADS: 8, GROUND: 16, RELOAD: 32, MANTLE: 64, SWING: 128 });

@@ -44,7 +44,7 @@
   /* ================= other players ================= */
   const localTeam = (t) => (M.cfg.ffa ? t : t === team ? 0 : 1); // your own team always shows as blue
   class Remote {
-    constructor(p) { Object.assign(this, { id: p.id, name: p.name, team: localTeam(p.team), spec: p.spec, away: p.away, isPlayer: false, r: 0.34, h: 1.78, step: 0.46, x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, yaw: p.yaw, pitch: 0, crouch: 0, alive: false, hp: 100, respawn: Infinity, kills: p.k, deaths: p.d, assists: p.a, score: p.s, streak: 0, model: null, gunId: 'ar', buf: [], late: 45, delay: 110, rt: 0, seq: 0, ox: 0, oy: 0, oz: 0, stepD: 0, flags: F.GROUND }); if (p.alive) this.appear(p); }
+    constructor(p) { Object.assign(this, { id: p.id, name: p.name, bot: !!p.bot, team: localTeam(p.team), spec: p.spec, away: p.away, isPlayer: false, r: 0.34, h: 1.78, step: 0.46, x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, yaw: p.yaw, pitch: 0, crouch: 0, alive: false, hp: 100, respawn: Infinity, kills: p.k, deaths: p.d, assists: p.a, score: p.s, streak: 0, model: null, gunId: 'ar', buf: [], late: 45, delay: 110, rt: 0, seq: 0, ox: 0, oy: 0, oz: 0, stepD: 0, flags: F.GROUND }); if (p.alive) this.appear(p); }
     appear(p) { this.leave(); Object.assign(this, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: 0, vx: 0, vy: 0, vz: 0, alive: true, hp: 100, seq: p.seq, buf: [], ox: 0, oy: 0, oz: 0, flags: F.GROUND, fresh: true, h: 1.78, crouch: 0 }); this.gunId = R.GUNS[p.gun] || 'ar'; this.w = G.WEAPONS[this.gunId]; this.model = G.bots.takeModel(this.team, this.gunId); }
     leave() { if (this.model) { this.model.root.visible = false; this.model.rag = null; G.bots.free[this.model.team].push(this.model); this.model = null; } this.alive = false; }
     hitTest(x, y, z, dx, dy, dz, max) { return this.model ? this.model.hit(x, y, z, dx, dy, dz, max) : null; }
@@ -165,7 +165,7 @@
   N.streak = (k, x, z) => send({ t: 'k', k, x, z });
   N.pick = (d) => send({ t: 'p', n: d.net });
   N.swapGun = (d) => { if (now() - (d.asked || 0) < 500) return; d.asked = now(); send({ t: 'x', n: d.net }); };
-  N.setMode = (id) => { N.error = ''; send({ t: 'mode', id }); }; N.start = () => { N.error = ''; send({ t: 'start' }); };
+  N.setMode = (id) => { N.error = ''; send({ t: 'mode', id }); }; N.setBots = (id) => { N.error = ''; send({ t: 'bots', id }); }; N.start = () => { N.error = ''; send({ t: 'start' }); };
   N.finish = () => { N.on = false; N.watching = null; watchAt = 0; G.hud.watching(''); };
 
   /* ================= spectating ================= */

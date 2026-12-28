@@ -26,9 +26,9 @@ Opening `index.html` directly gives you single-player only. Online play needs th
 | Team Deathmatch | up to 12 | Two teams, first to 75 kills |
 | Domination | up to 12 | Hold flags A, B and C, first to 200 points |
 | Free For All | up to 8 | First to 25 kills |
-| Last Standing | 2 to 8 | One life each, last one alive wins, everyone shows on the map in the last minute |
+| Last Standing | 1 to 8 | One life each, last one alive wins, everyone shows on the map in the last minute |
 
-Online matches are people only, with no AI soldiers. If the host leaves, another player becomes host and the match goes on. You can join a running match while there is a free place; in Last Standing you watch until the next match. If your connection drops, the game reconnects by itself, and after 10 seconds you lose your place.
+Bots fill the open places, so you can start alone. A bot leaves when a person joins and one comes back when a person leaves (not in Last Standing, where nobody new enters a running match). The host sets the bots in the room to Recruit, Regular, Hardened, Veteran or Off; with them off, Last Standing needs 2 people. If the host leaves, another player becomes host and the match goes on. You can join a running match while there is a free place; in Last Standing you watch until the next match. If your connection drops, the game reconnects by itself, and after 10 seconds you lose your place.
 
 ## Put it on the internet
 
@@ -96,7 +96,7 @@ Streak rewards come at 3, 5 and 8 kills without dying. Gamepads and touch screen
 | `lightdata.js`, `lightgeo.js`, `bake.js` | Precomputed bounce light and the tool that makes it |
 | `three.bundle.js` | Three.js r188 and add-ons in one file |
 | `net.js`, `online.js` | Online play in the browser: connection, other players, room screens |
-| `server.js`, `rooms.js`, `arena.js` | Server: web server, rooms and codes, the match itself |
+| `server.js`, `rooms.js`, `arena.js`, `npcs.js` | Server: web server, rooms and codes, the match itself, online bots |
 | `rules.js` | Damage and mode rules used by both the browser and the server |
 | `ws.bundle.js` | The ws WebSocket library in one file |
 

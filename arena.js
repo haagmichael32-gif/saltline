@@ -16,6 +16,7 @@ const SPOTS = map.spawns.map((s) => {
   for (let i = 0; i < 24; i++) { const a = (i / 24) * 6.283, dx = -Math.sin(a), dz = -Math.cos(a), h = W.ray(s.x, 1.3, s.z, dx, 0, dz, 26, SEE), l = Math.hypot(s.x, s.z) || 1, q = (h ? h.t : 26) + ((dx * -s.x + dz * -s.z) / l) * 7; if (q > best) { best = q; yaw = a; } }
   const n = nav.nearest(s.x, 0, s.z, 3), p = n >= 0 ? nav.at(n) : s; return { x: p.x, y: p.y, z: p.z, yaw };
 });
+const Mind = require('./npcs.js')({ G, W, nav, hot: map.hot, hostile: (a, b) => hostile(a, b) });
 let active = null; // the room whose windows and barrels are currently in the world
 
 const MAX_RUN = 11, MAX_UP = 8.5; // fastest legitimate average movement, m/s (sprint 7.3, slide start 9.4, climbing)
@@ -25,7 +26,9 @@ const gunIndex = (id) => N.GUNS.indexOf(id);
 
 class Arena {
   // room: { send(id, obj), all(obj, exceptId), raw(id, text) }
-  constructor(room, modeId) {
+  // bots: a skill level from G.DIFF to fill open places with AI soldiers, or nothing
+  constructor(room, modeId, bots) {
+    this.skill = (bots && G.DIFF[bots]) || null; this.botId = 1000; this.botNade = 0; this.botUav = -99;
     this.room = room; this.cfg = N.MODES[modeId]; this.actors = new Map(); this.time = 0; this.intro = N.INTRO; this.frozen = true; this.clock = this.cfg.time; this.score = [0, 0]; this.over = false; this.result = null;
     this.flags = this.cfg.id === 'dom' ? map.flags.map((f) => ({ id: f.id, x: f.x, y: 0, z: f.z, r: 3.4, owner: -1, by: -1, prog: 0, contest: false })) : []; this.domT = 0; this.used = SPOTS.map(() => -99); this.first = false; this.revealed = false;
     this.nades = []; this.drops = new Map(); this.dropId = 1; this.glass = new Set(); this.barrels = BARRELS.map((b) => ({ x: b.x, y: b.y, z: b.z, i: b.i, hp: 60, fuse: -1, dead: false, burn: false, src: null })); this.jets = []; this.bombs = []; this.helo = null; this.boardDirty = false; this.last = 0;
@@ -34,14 +37,22 @@ class Arena {
   enter() { if (active === this) return; active = this; for (const g of GLASS) g.col.on = !this.glass.has(g.i); for (const b of BARRELS) b.col.on = !this.barrels[b.i].dead; }
 
   /* ================= players joining and leaving ================= */
-  add(id, name, primary, late) {
-    this.enter(); const a = { id, name, primary, team: this.cfg.ffa ? 10 + id : this.smallerTeam(), spec: !!(late && this.cfg.last && !this.over), alive: false, hp: 0, seq: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0, flags: F.GROUND, gun: gunIndex(primary), cr: 0, sl: 0, t: 0, sentT: -1, hist: [], kills: 0, deaths: 0, assists: 0, score: 0, streak: 0, ready: { uav: 0, airstrike: 0, gunship: 0 }, damagers: new Map(), respawnAt: 0, lastHurt: -99, lastKill: -99, combo: 0, dry: 0, nemesis: 0, away: false, off: null, rx: 0, run: 0, rise: 0, slots: [], tok: 0, tokT: 0, strikes: 0 };
-    this.actors.set(id, a); this.boardDirty = true; if (!a.spec) this.spawn(a, true); this.room.all({ t: 'add', p: this.describe(a) }, id); return a;
+  add(id, name, primary, late, bot) {
+    this.enter(); const team = this.cfg.ffa ? 10 + id : bot ? bot.team : this.smallerTeam(), watching = !!(late && this.cfg.last && !this.over); if (!bot && !watching) this.makeRoom(team);
+    const a = { id, name, primary, bot: null, team, spec: watching, alive: false, hp: 0, seq: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0, flags: F.GROUND, gun: gunIndex(primary), cr: 0, sl: 0, t: 0, sentT: -1, hist: [], kills: 0, deaths: 0, assists: 0, score: 0, streak: 0, ready: { uav: 0, airstrike: 0, gunship: 0 }, damagers: new Map(), respawnAt: 0, lastHurt: -99, lastKill: -99, combo: 0, dry: 0, nemesis: 0, away: false, off: null, rx: 0, run: 0, rise: 0, slots: [], tok: 0, tokT: 0, strikes: 0 };
+    if (bot) a.bot = new Mind(this, a, this.skill); this.actors.set(id, a); this.boardDirty = true; if (!a.spec) this.spawn(a, true); this.room.all({ t: 'add', p: this.describe(a) }, id); return a;
   }
-  remove(id) { const a = this.actors.get(id); if (!a) return; this.actors.delete(id); a.alive = false; a.gone = true; this.room.all({ t: 'rem', id }); this.boardDirty = true; this.check(); }
-  smallerTeam() { let n = [0, 0]; for (const a of this.actors.values()) n[a.team]++; return n[0] !== n[1] ? (n[0] < n[1] ? 0 : 1) : this.score[0] !== this.score[1] ? (this.score[0] < this.score[1] ? 0 : 1) : this.actors.size % 2; }
+  remove(id) { const a = this.actors.get(id); if (!a) return; this.actors.delete(id); a.alive = false; a.gone = true; this.room.all({ t: 'rem', id }); this.boardDirty = true; if (!a.bot && !this.cfg.last) this.fill(); this.check(); }
+  // AI soldiers take the open places, and step aside when a person joins.
+  playing() { return [...this.actors.values()].filter((a) => !a.spec); }
+  fill() {
+    if (!this.skill || this.over) return; const names = new Set([...this.actors.values()].map((a) => a.name.toLowerCase())), bag = G.BOT_NAMES.filter((n) => !names.has(n.toLowerCase())).sort(() => Math.random() - 0.5);
+    for (let list = this.playing(); list.length < this.cfg.max && bag.length; list = this.playing()) { const n = [0, 1].map((t) => list.filter((a) => a.team === t).length); this.add(this.botId++, bag.pop(), 'ar', false, { team: n[0] <= n[1] ? 0 : 1 }); }
+  }
+  makeRoom(team) { const list = this.playing(); if (list.length < this.cfg.max) return; const bots = list.filter((a) => a.bot && (this.cfg.ffa || a.team === team)).sort((a, b) => a.alive - b.alive || a.score - b.score); if (bots[0]) this.remove(bots[0].id); }
+  smallerTeam() { let n = [0, 0]; const list = [...this.actors.values()], people = [0, 0]; for (const a of list) { n[a.team]++; if (!a.bot) people[a.team]++; } if (people[0] !== people[1]) return people[0] < people[1] ? 0 : 1; return n[0] !== n[1] ? (n[0] < n[1] ? 0 : 1) : this.score[0] !== this.score[1] ? (this.score[0] < this.score[1] ? 0 : 1) : this.actors.size % 2; }
   setAway(id, on) { const a = this.actors.get(id); if (a) { a.away = on; a.off = null; if (on) { a.vx = a.vy = a.vz = 0; a.flags &= F.GROUND | F.CROUCH; } } }
-  describe(a) { return { id: a.id, name: a.name, team: a.team, spec: a.spec, away: a.away, alive: a.alive, seq: a.seq, x: a.x, y: a.y, z: a.z, yaw: a.yaw, gun: a.gun, k: a.kills, d: a.deaths, a: a.assists, s: a.score }; }
+  describe(a) { return { id: a.id, name: a.name, bot: a.bot ? 1 : 0, team: a.team, spec: a.spec, away: a.away, alive: a.alive, seq: a.seq, x: a.x, y: a.y, z: a.z, yaw: a.yaw, gun: a.gun, k: a.kills, d: a.deaths, a: a.assists, s: a.score }; }
   // Everything a player needs to (re)enter the match.
   hello(id) {
     const a = this.actors.get(id), others = [...this.actors.values()].filter((o) => o !== a).map((o) => this.describe(o));
@@ -63,9 +74,10 @@ class Arena {
     this.used[best] = this.time; const s = SPOTS[best]; return { x: s.x + G.rand(-0.4, 0.4), y: s.y, z: s.z + G.rand(-0.4, 0.4), yaw: s.yaw };
   }
   spawn(a, quiet) {
+    if (a.bot) a.primary = Mind.gun();
     const p = this.pickSpawn(a), mk = (id) => ({ id, w: G.WEAPONS[id], mag: G.WEAPONS[id].mag, res: G.WEAPONS[id].reserve }), now = performance.now();
     Object.assign(a, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: 0, vx: 0, vy: 0, vz: 0, flags: F.GROUND, cr: 0, sl: 0, alive: true, hp: 100, seq: a.seq + 1, protect: this.time + 2, slots: [mk(a.primary), mk('pistol')], gun: gunIndex(a.primary), lethal: 2, tactical: 2, lastHurt: -99, combo: 0, tok: 1, tokT: now, top: p.y, airAt: 0, safe: { x: p.x, y: p.y, z: p.z }, hist: [], t: now, rx: now, run: 2, rise: 2, reload: null, meleeAt: -99 });
-    a.damagers.clear(); this.mark(a); this.room.all({ t: 'spawn', id: a.id, x: a.x, y: a.y, z: a.z, yaw: a.yaw, seq: a.seq, gun: a.gun }, quiet ? a.id : 0);
+    if (a.bot) a.bot.spawned(); a.damagers.clear(); this.mark(a); this.room.all({ t: 'spawn', id: a.id, x: a.x, y: a.y, z: a.z, yaw: a.yaw, seq: a.seq, gun: a.gun }, quiet ? a.id : 0);
   }
   mark(a) { a.hist.push({ t: a.t, x: a.x, y: a.y, z: a.z, yaw: a.yaw, pitch: a.pitch, vx: a.vx, vy: a.vy, vz: a.vz, flags: a.flags, cr: a.cr, sl: a.sl }); while (a.hist.length > 2 && a.hist[0].t < a.t - 1200) a.hist.shift(); }
   // Where a player was at an earlier moment (server ms), as other players saw it.
@@ -105,10 +117,17 @@ class Arena {
     const [ox, oy, oz] = m.o.map((v) => v / 1000), ey = a.y + (a.cr > 0.5 ? 0.9 : 1.4); if (Math.hypot(ox - a.x, oy - ey, oz - a.z) > 2.5 || !W.clear(a.x, ey, a.z, ox, oy, oz, SHOT)) return this.sync(a);
     a.tok--; s.mag--; a.protect = 0; const dirs = m.d.map((d) => { const v = N.unvec(d), l = Math.hypot(...v) || 1; return v.map((q) => q / l); }), claims = Array.from({ length: n }, () => null);
     if (Array.isArray(m.h)) for (const c of m.h.slice(0, n)) if (nums(c && [c[0], c[1], c[3]], 3) && claims[c[0]] !== undefined) claims[c[0]] = { id: c[1], part: String(c[2]), t: clamp(c[3], now - 600, now) };
-    this.room.all({ t: 'sh', id: a.id, g: gunIndex(s.id), o: m.o, d: m.d }, a.id);
-    const hits = new Map(); dirs.forEach((d, i) => { const h = this.bullet(a, ox, oy, oz, d[0], d[1], d[2], w, claims[i]); if (h) { const q = hits.get(h.a); if (!q) hits.set(h.a, h); else { q.amt += h.amt; if (h.part === 'head') q.part = 'head'; } } });
+    this.shoot(a, [ox, oy, oz], dirs, s, claims);
+  }
+  // Show everyone a shot and work out who it hits. Without claims (AI soldiers) players are tested where they stand now.
+  shoot(a, [ox, oy, oz], dirs, s, claims) {
+    const w = s.w; this.room.all({ t: 'sh', id: a.id, g: gunIndex(s.id), o: [ox, oy, oz].map(mm), d: dirs.map(N.vec) }, a.id); this.noise(a, a.x, a.z, 34);
+    const hits = new Map(); dirs.forEach((d, i) => { const h = this.bullet(a, ox, oy, oz, d[0], d[1], d[2], w, claims ? claims[i] : undefined); if (h) { const q = hits.get(h.a); if (!q) hits.set(h.a, h); else { q.amt += h.amt; if (h.part === 'head') q.part = 'head'; } } });
     for (const [t, h] of hits) this.hurt(t, h.amt, a, { k: s.id, w, part: h.part, dx: h.dx, dy: h.dy, dz: h.dz, dist: h.dist, wall: h.wall });
   }
+  noise(src, x, z, range) { src.firedAt = this.time; for (const a of this.actors.values()) if (a.bot && a.alive && hostile(a, src)) { const d = Math.hypot(a.x - x, a.z - z); if (d < range) a.bot.hear(src, d); } }
+  // Losing teams' bots shoot slightly straighter and leaders' slightly worse, which keeps matches close.
+  edge(team) { return this.cfg.ffa ? 1 : 1 + clamp((this.score[team] - this.score[1 - team]) / this.cfg.limit * 1.6, -0.35, 0.5); }
   // Trace one bullet through the map and the players. claim = who the shooter's own screen showed being hit, and when that was:
   // it only counts if the bullet also passes through that player as they stood at that time. null = their screen showed a miss.
   // Without a claim (the helicopter's gun) everyone is tested where they stand now.
@@ -144,13 +163,15 @@ class Arena {
   }
   stepNades(dt) {
     for (let i = this.nades.length - 1; i >= 0; i--) { const n = this.nades[i]; n.t -= dt; for (n.acc += dt; n.acc >= 1 / 60 && !n.rest; n.acc -= 1 / 60) G.nadeStep(W, n, 1 / 60, (g) => this.smash([g]));
-      if (n.t <= 0) { this.nades.splice(i, 1); if (n.kind === 'frag') this.explode('frag', n.x, n.y + 0.1, n.z, n.src, { n: n.id }); else this.room.all({ t: 'flash', n: n.id, id: n.src.id, p: [n.x, n.y + 0.2, n.z] }); } }
+      if (n.kind === 'frag' && n.t < 2.2) for (const a of this.actors.values()) if (a.bot && a.alive && hostile(n.src, a) && Math.hypot(a.x - n.x, a.z - n.z) < 6) a.bot.flee(n);
+      if (n.t <= 0) { this.nades.splice(i, 1); if (n.kind === 'frag') this.explode('frag', n.x, n.y + 0.1, n.z, n.src, { n: n.id }); else { this.room.all({ t: 'flash', n: n.id, id: n.src.id, p: [n.x, n.y + 0.2, n.z] }); this.blind(n); } } }
   }
+  blind(n) { for (const a of this.actors.values()) { if (!a.bot || !a.alive || !hostile(n.src, a)) continue; const ex = a.x - n.x, ey = a.y + 1.6 - n.y - 0.2, ez = a.z - n.z, d = Math.hypot(ex, ey, ez); if (d > 17 || !W.clear(n.x, n.y + 0.2, n.z, a.x, a.y + 1.6, a.z, SEE)) continue; const facing = (ex * Math.sin(a.yaw) + ez * Math.cos(a.yaw)) / Math.max(d, 0.1) > 0.2; a.bot.blind = Math.max(a.bot.blind, (1 - d / 19) * (facing ? 4 : 1.7)); this.room.send(n.src.id, { t: 'hit', k: 'hit', n: 0, id: a.id }); } }
   smash(list) { const out = []; for (const g of list) if (!this.glass.has(g.i)) { this.glass.add(g.i); g.col.on = false; out.push(g.i); } if (out.length) this.room.all({ t: 'glass', i: out }); }
   hurtBarrel(b, d, src) { if (b.dead) return; b.hp -= d; if (b.hp <= 0 && b.fuse < 0) { b.fuse = 0.05; b.src = src; } else if (b.hp < 40 && !b.burn) { b.burn = true; this.room.all({ t: 'burn', i: b.i }); } }
   stepBarrels(dt) { for (const b of this.barrels) { if (b.dead) continue; if (b.burn) { b.hp -= dt * 14; if (b.hp <= 0 && b.fuse < 0) b.fuse = 0; } if (b.fuse >= 0) { b.fuse -= dt; if (b.fuse < 0) { b.dead = true; b.burn = false; BARRELS[b.i].col.on = false; this.explode('barrel', b.x, b.y + 0.5, b.z, b.src, { b: b.i }); } } } }
   explode(kind, x, y, z, src, more) {
-    const B = G.BLAST[kind]; this.room.all({ t: 'boom', k: kind, p: [x, y, z], id: src ? src.id : 0, ...more });
+    const B = G.BLAST[kind]; this.room.all({ t: 'boom', k: kind, p: [x, y, z], id: src ? src.id : 0, ...more }); if (src) this.noise(src, x, z, 40);
     for (const a of [...this.actors.values()]) { if (!a.alive || (a !== src && src && !hostile(src, a))) continue; const cy = a.y + 0.9, d = Math.hypot(a.x - x, cy - y, a.z - z); if (d > B.r) continue; if (!W.clear(x, y + 0.25, z, a.x, a.y + 1.3, a.z, SEE) && !W.clear(x, y + 0.25, z, a.x, a.y + 0.5, a.z, SEE)) continue; const l = Math.max(d, 0.3); this.hurt(a, B.dmg * (1 - Math.pow(d / B.r, 1.6)) * (a === src ? 0.75 : 1), src, { k: kind, part: 'blast', blast: true, dx: (a.x - x) / l, dy: 0.35, dz: (a.z - z) / l, x, z, dist: src ? Math.hypot(src.x - a.x, src.z - a.z) : 0 }); }
     for (const b of this.barrels) if (!b.dead) { const d = Math.hypot(b.x - x, b.y + 0.4 - y, b.z - z); if (d < B.r * 0.8 && d > 0.01) { b.hp = 0; if (b.fuse < 0) { b.fuse = 0.12 + d * 0.05; b.src = src; } } }
     this.smash(GLASS.filter((g) => Math.hypot(g.x - x, g.y - y, g.z - z) < B.r * 1.1));
@@ -158,9 +179,9 @@ class Arena {
 
   /* ================= health, deaths and scoring ================= */
   hurt(t, amt, src, info) {
-    if (!t.alive || amt <= 0 || this.over || this.frozen || (t.protect > this.time && src !== t)) return; const self = src === t; t.hp -= amt; t.lastHurt = this.time; if (src && !self) t.damagers.set(src, this.time); const dead = t.hp <= 0;
+    if (!t.alive || amt <= 0 || this.over || this.frozen || (t.protect > this.time && src !== t)) return; const self = src === t; if (src && src.bot && !self) amt *= t.bot ? 0.45 : src.bot.diff.dmg; t.hp -= amt; t.lastHurt = this.time; if (src && !self) t.damagers.set(src, this.time); const dead = t.hp <= 0;
     this.room.send(t.id, { t: 'hurt', n: Math.round(amt), h: Math.max(0, Math.ceil(t.hp)), id: src && !self ? src.id : 0, x: info.blast ? info.x : src ? src.x : t.x, z: info.blast ? info.z : src ? src.z : t.z });
-    if (src && !self) this.room.send(src.id, { t: 'hit', k: dead ? 'kill' : info.part === 'head' ? 'head' : 'hit', n: Math.round(amt), id: t.id }); if (dead) this.kill(t, src, info);
+    if (src && !self) this.room.send(src.id, { t: 'hit', k: dead ? 'kill' : info.part === 'head' ? 'head' : 'hit', n: Math.round(amt), id: t.id }); if (dead) this.kill(t, src, info); else if (t.bot) t.bot.hurt(amt, src);
   }
   award(a, pts, label, big) { a.score += pts; this.boardDirty = true; this.room.send(a.id, { t: 'pts', n: pts, l: label, b: big ? 1 : 0 }); }
   medal(a, n, d) { this.room.send(a.id, { t: 'medal', n, d: d || '' }); }
@@ -212,7 +233,7 @@ class Arena {
   /* ================= killstreaks ================= */
   streak(a, m) {
     if (this.frozen || !a.ready[m.k]) return this.streakNews(a);
-    if (m.k === 'uav') { a.ready.uav--; this.room.all({ t: 'uav', id: a.id }); } else if (m.k === 'gunship') { if (this.helo) return this.room.send(a.id, { t: 'busy' }); a.ready.gunship--; this.helo = { src: a, t: 0, x: -110, y: 34, z: -70, a: 2.4, yaw: 0, fire: 0, burst: 0, tgt: null, re: 0 }; this.room.all({ t: 'helo', id: a.id }); } else if (m.k === 'airstrike') {
+    if (m.k === 'uav') { a.ready.uav--; this.room.all({ t: 'uav', id: a.id }); for (const o of this.actors.values()) if (o.bot && o.alive && o.team === a.team) for (const e of this.actors.values()) if (e.alive && hostile(o, e)) o.bot.hear(e, 30); } else if (m.k === 'gunship') { if (this.helo) return this.room.send(a.id, { t: 'busy' }); a.ready.gunship--; this.helo = { src: a, t: 0, x: -110, y: 34, z: -70, a: 2.4, yaw: 0, fire: 0, burst: 0, tgt: null, re: 0 }; this.room.all({ t: 'helo', id: a.id }); } else if (m.k === 'airstrike') {
       if (!nums([m.x, m.z], 2) || Math.abs(m.x) > 50 || Math.abs(m.z) > 36 || W.inside(m.x, 9, m.z)) return this.streakNews(a); a.ready.airstrike--; const q = (Math.random() < 0.5 ? 0 : Math.PI), ux = Math.cos(q + G.rand(-0.35, 0.35)), uz = Math.sin(q + G.rand(-0.35, 0.35)), l = Math.hypot(ux, uz), dx = ux / l, dz = uz / l;
       for (let i = 0; i < 2; i++) this.jets.push({ src: a, x: m.x - dx * 330 - uz * i * 14, z: m.z - dz * 330 + ux * i * 14, y: 46 + i * 4, dx, dz, t: 0, tx: m.x - uz * (i ? 3 : -3), tz: m.z + ux * (i ? 3 : -3), dropped: 0 }); this.room.all({ t: 'air', id: a.id, x: m.x, z: m.z, c: [ux, uz] });
     } else return; this.streakNews(a);
@@ -233,6 +254,8 @@ class Arena {
     if (this.frozen) { this.intro -= dt; if (this.intro <= 0) { this.frozen = false; this.room.all({ t: 'go' }); this.check(); } } else {
       this.clock = Math.max(0, this.clock - dt); if (this.cfg.last && !this.revealed && this.clock < 60) { this.revealed = true; this.room.all({ t: 'reveal' }); }
       for (const a of this.actors.values()) { if (a.alive) { if (this.time - a.lastHurt > 4.2 && a.hp < 100) a.hp = Math.min(100, a.hp + 38 * dt); } else if (!a.spec && !a.away && this.time >= a.respawnAt) this.spawn(a); }
+      for (const a of this.actors.values()) if (a.bot && a.alive && !this.over) a.bot.step(Math.max(dt, 0.001), now);
+      if (this.cfg.last && this.skill && this.clock > 60.5 && !this.playing().some((a) => a.alive && !a.bot)) this.clock = 60.5; // only AI soldiers left: do not make people watch for long
       this.stepNades(dt); this.stepBarrels(dt); this.stepAir(dt); for (const [n, d] of this.drops) if (this.time > d.until) this.takeDrop(n); if (this.flags.length) this.stepFlags(dt); if (!this.over && this.clock <= 0) this.timeUp();
     }
     if (this.over) return; if (this.boardDirty) { this.boardDirty = false; this.room.all({ t: 'board', b: this.board() }); } this.snapshot(now);

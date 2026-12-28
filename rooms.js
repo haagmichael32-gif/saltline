@@ -9,12 +9,12 @@ const tell = (sock, obj) => { if (sock && sock.readyState === OPEN) sock.send(JS
 const refuse = (sock, code, msg) => tell(sock, { t: 'err', code, msg });
 
 class Room {
-  constructor() { this.code = newCode(); this.players = new Map(); this.host = 0; this.mode = 'tdm'; this.state = 'lobby'; this.arena = null; this.nextId = 1; this.endAt = 0; this.dirty = false; rooms.set(this.code, this); }
+  constructor() { this.code = newCode(); this.players = new Map(); this.host = 0; this.mode = 'tdm'; this.bots = 'regular'; this.state = 'lobby'; this.arena = null; this.nextId = 1; this.endAt = 0; this.dirty = false; rooms.set(this.code, this); }
   get max() { return N.MODES[this.mode].max; }
   send(id, obj) { const p = this.players.get(id); if (p) tell(p.sock, obj); }
   all(obj, except) { const s = JSON.stringify(obj); for (const p of this.players.values()) if (p.id !== except && p.sock && p.sock.readyState === OPEN) p.sock.send(s); }
   raw(id, text) { const p = this.players.get(id); if (p && p.sock && p.sock.readyState === OPEN && p.sock.bufferedAmount < 65536) p.sock.send(text); } // skip snapshots for a connection that cannot keep up
-  news() { this.dirty = false; this.all({ t: 'room', code: this.code, state: this.state, mode: this.mode, host: this.host, max: this.max, players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, away: p.away, ping: p.ping })) }); }
+  news() { this.dirty = false; this.all({ t: 'room', code: this.code, state: this.state, mode: this.mode, host: this.host, max: this.max, bots: this.bots, players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, away: p.away, ping: p.ping })) }); }
 
   join(sock, name, primary) {
     const id = this.nextId++; let base = N.cleanName(name) || 'Player', nm = base, k = 2; const taken = new Set([...this.players.values()].map((p) => p.name.toLowerCase())); while (taken.has(nm.toLowerCase())) nm = base.slice(0, 11) + ' ' + k++;
@@ -38,17 +38,18 @@ class Room {
     const m = N.MODES[id]; if (p.id !== this.host) return refuse(p.sock, 'host', 'Only the host can pick the mode.'); if (this.state === 'play' || typeof id !== 'string' || !m || !Object.hasOwn(N.MODES, id)) return;
     if (this.players.size > m.max) { refuse(p.sock, 'toomany', `${m.name} is for up to ${m.max} players and this room has ${this.players.size}.`); return this.news(); } this.mode = id; this.news();
   }
+  setBots(p, id) { if (p.id !== this.host) return refuse(p.sock, 'host', 'Only the host can change the bots.'); if (this.state === 'play' || !N.BOTS.includes(id)) return; this.bots = id; this.news(); }
   start(p) {
     const m = N.MODES[this.mode]; if (p.id !== this.host) return refuse(p.sock, 'host', 'Only the host can start the match.'); if (this.state !== 'lobby') return refuse(p.sock, 'busy', 'The last match is still finishing. Try again in a few seconds.');
-    const list = [...this.players.values()].filter((q) => !q.away); if (list.length < m.min) return refuse(p.sock, 'few', `${m.name} needs at least ${m.min} players.`);
-    this.state = 'play'; this.news(); const arena = (this.arena = new Arena(this, this.mode)), order = list.map((q) => [Math.random(), q]).sort((a, b) => a[0] - b[0]);
-    for (const [, q] of order) arena.add(q.id, q.name, q.primary, false); for (const q of this.players.values()) if (!arena.actors.has(q.id)) { arena.add(q.id, q.name, q.primary, true); arena.setAway(q.id, true); } for (const q of this.players.values()) this.send(q.id, arena.hello(q.id));
+    const list = [...this.players.values()].filter((q) => !q.away); if (list.length < m.min && this.bots === 'off') return refuse(p.sock, 'few', `${m.name} needs at least ${m.min} players, or bots.`);
+    this.state = 'play'; this.news(); const arena = (this.arena = new Arena(this, this.mode, this.bots)), order = list.map((q) => [Math.random(), q]).sort((a, b) => a[0] - b[0]);
+    for (const [, q] of order) arena.add(q.id, q.name, q.primary, false); for (const q of this.players.values()) if (!arena.actors.has(q.id)) { arena.add(q.id, q.name, q.primary, true); arena.setAway(q.id, true); } arena.fill(); for (const q of this.players.values()) this.send(q.id, arena.hello(q.id));
   }
   matchOver() { this.state = 'end'; this.endAt = now() + SHOW_RESULT; this.dirty = true; }
 
   message(p, m) {
     if (m.t === 'ping') { p.ping = Math.max(0, Math.min(9999, Math.round(Number(m.rtt) || 0))); return tell(p.sock, { t: 'pong', c: m.c, s: Math.round(now()) }); }
-    if (m.t === 'mode') return this.setMode(p, m.id); if (m.t === 'start') return this.start(p); if (m.t === 'leave') return this.remove(p, 'left');
+    if (m.t === 'mode') return this.setMode(p, m.id); if (m.t === 'bots') return this.setBots(p, m.id); if (m.t === 'start') return this.start(p); if (m.t === 'leave') return this.remove(p, 'left');
     if (m.t === 'gun' && G.PRIMARIES.includes(m.id)) p.primary = m.id; if (this.arena && this.state === 'play') this.arena.message(p.id, m);
   }
 
