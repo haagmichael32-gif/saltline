@@ -1,0 +1,11 @@
+{
+  "name": "saltline",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Arcade military first-person shooter built with Three.js, with online multiplayer",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "bake": "node bake.js 96 yard && node bake.js 96 yardNight && node bake.js 96 stop && node bake.js 96 range"
+  }
+}
